@@ -1,0 +1,96 @@
+name: Sync first-authored publications
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/sync-publications.yml']
+
+permissions:
+  contents: write
+
+concurrency: sync-publications
+
+jobs:
+  sync:
+    if: github.repository == 'nuoaleon/nuoaleon' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Refresh only the profile publications table
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, re
+          from urllib.parse import urlsplit
+          from urllib.request import Request, urlopen
+
+          def check(condition, message):
+              if not condition:
+                  raise ValueError(message)
+
+          def text(value):
+              check(isinstance(value, str) and value.strip(), "Missing publication text")
+              return re.sub(r'([\\|\[\]*_~<>!`])', r'\\\1', ' '.join(value.split()))
+
+          def link(value):
+              check(isinstance(value, str) and value.startswith('https://') and
+                    urlsplit(value).hostname and not re.search(r'[\s<>\\|\x00-\x1f]', value),
+                    "Invalid publication URL")
+              return value.replace('(', '%28').replace(')', '%29')
+
+          def sync(source, readme):
+              # Parse the website's JSON array without executing JavaScript.
+              match = re.fullmatch(r'\s*const\s+works\s*=\s*(\[.*\])\s*;?\s*', source, re.S)
+              check(match, "Unexpected works.js format")
+              rows = []
+              for w in json.loads(match[1]):
+                  check(isinstance(w, dict) and type(w.get('first', False)) is bool,
+                        "Expected a publication with an optional boolean first field")
+                  if not w.get('first'):
+                      continue
+                  year = str(w['y'])
+                  check(re.fullmatch('[0-9]{4}', year), "Invalid publication year")
+                  citation = f"[{text(w['n'])}]({link(w['u'])})<br><em>{text(w['v'])}</em>"
+                  if w.get('code'):
+                      citation += f" · [Code]({link(w['code'])})"
+                  rows.append((year, f"| {year} | {text(w['q'])} | {citation} |"))
+              check(rows, "Refusing to erase all publications")
+              rows.sort(key=lambda row: row[0], reverse=True)
+              header = '| Year | Research question | Publication |\n| --- | --- | --- |\n'
+              check(readme.count(header) == 1, "Expected one publications table")
+              before, old = readme.split(header)
+              table, gap, after = old.partition('\n\n')
+              check(gap and all(re.fullmatch(r'\| [0-9]{4} \| .* \|', r)
+                                for r in table.splitlines()), "Unexpected table boundaries")
+              print(f"Found {len(rows)} first-authored publications")
+              return before + header + '\n'.join(r for _, r in rows) + gap + after
+
+          def main():
+              # Public reads. Only the profile README update receives the workflow token.
+              api = 'https://api.github.com/repos/nuoaleon/'
+              def fetch(path):
+                  with urlopen(api + path + '?ref=main', timeout=30) as response:
+                      item = json.load(response)
+                  return base64.b64decode(item['content']).decode(), item['sha']
+
+              source, _ = fetch('nuoaleon.github.io/contents/works.js')
+              path = 'nuoaleon/contents/README.md'
+              old, sha = fetch(path)
+              new = sync(source, old)
+              if new == old:
+                  print("Profile is up to date")
+                  return
+              data = dict(branch='main', sha=sha, message='Sync first-authored publications',
+                          content=base64.b64encode(new.encode()).decode())
+              request = Request(api + path, json.dumps(data).encode(), method='PUT',
+                                headers={'Authorization': 'Bearer ' + os.environ['GH_TOKEN'],
+                                         'Content-Type': 'application/json'})
+              with urlopen(request, timeout=30) as response:
+                  print("Updated profile:", json.load(response)['commit']['html_url'])
+
+          if __name__ == '__main__':
+              main()
+          PY
