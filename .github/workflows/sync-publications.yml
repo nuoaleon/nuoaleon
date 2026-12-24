@@ -69,16 +69,16 @@ jobs:
               return before + header + '\n'.join(r for _, r in rows) + gap + after
 
           def main():
-              # Public reads. Only the profile README update receives the workflow token.
+              # Read public website data without credentials. Never execute the file.
+              source_url = 'https://raw.githubusercontent.com/nuoaleon/nuoaleon.github.io/main/works.js'
+              with urlopen(source_url, timeout=30) as response:
+                  source = response.read().decode()
               api = 'https://api.github.com/repos/nuoaleon/'
-              def fetch(path):
-                  with urlopen(api + path + '?ref=main', timeout=30) as response:
-                      item = json.load(response)
-                  return base64.b64decode(item['content']).decode(), item['sha']
-
-              source, _ = fetch('nuoaleon.github.io/contents/works.js')
               path = 'nuoaleon/contents/README.md'
-              old, sha = fetch(path)
+              auth = {'Authorization': 'Bearer ' + os.environ['GH_TOKEN']}
+              with urlopen(Request(api + path + '?ref=main', headers=auth), timeout=30) as response:
+                  item = json.load(response)
+              old, sha = base64.b64decode(item['content']).decode(), item['sha']
               new = sync(source, old)
               if new == old:
                   print("Profile is up to date")
