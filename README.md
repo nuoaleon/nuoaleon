@@ -2,8 +2,6 @@
 
 # AI infrastructure and data center sustainability
 
-I’m **Nuoa Lei**, an applied scientist studying how data centers use energy and water. I build models and tools to explore how location, cooling technology, and workload scheduling affect the environmental footprint of computing.
-
 ## Research and publications
 
 First-authored works, newest first. [Google Scholar](https://scholar.google.com/citations?user=a2KHzw0AAAAJ&hl=en) includes my collaborations.
